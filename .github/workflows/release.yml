@@ -1,0 +1,95 @@
+# Builds a signed APK and publishes it as a GitHub Release. It starts:
+#   - By itself, when a change to version.txt reaches main. What's new goes in release-notes.md,
+#     which the app shows when it offers the update.
+#   - By hand: Actions tab -> Release -> Run workflow -> enter a version like 1.1.0
+#   - From git:  git tag v1.1.0 && git push origin v1.1.0
+# Installed copies of the app see the new release the next time they open.
+#
+# One-time setup (repo Settings → Secrets and variables → Actions):
+#   CARTFOLIO_KEYSTORE_BASE64   base64 of your release keystore (.jks)
+#   CARTFOLIO_KEYSTORE_PASSWORD
+#   CARTFOLIO_KEY_ALIAS
+#   CARTFOLIO_KEY_PASSWORD
+# See README → "Publishing updates".
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["version.txt"] # applies to branches only; tags always run
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number, e.g. 1.1.0 (must be higher than the last release)"
+        required: true
+
+permissions:
+  contents: write
+
+# One release at a time, so two can't publish the same version
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then VERSION="$INPUT_VERSION"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then VERSION="$GITHUB_REF_NAME"
+          else VERSION="$(tr -d '[:space:]' < version.txt)"; fi
+          VERSION="${VERSION#v}"
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$'; then
+            echo "::error::Version must look like 1.2.0 (got '$VERSION')"; exit 1
+          fi
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Version $VERSION is already released. Use a higher number."; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.CARTFOLIO_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::CARTFOLIO_KEYSTORE_BASE64 secret is missing. Releases must be signed with the same key every time."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "CARTFOLIO_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        env:
+          CARTFOLIO_KEYSTORE_PASSWORD: ${{ secrets.CARTFOLIO_KEYSTORE_PASSWORD }}
+          CARTFOLIO_KEY_ALIAS: ${{ secrets.CARTFOLIO_KEY_ALIAS }}
+          CARTFOLIO_KEY_PASSWORD: ${{ secrets.CARTFOLIO_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testReleaseUnitTest assembleRelease \
+            -PversionName="$VERSION" \
+            -PversionCode="${{ github.run_number }}" \
+            -Pcartfolio.githubRepo="${{ github.repository }}"
+          cp app/build/outputs/apk/release/app-release.apk "Cartfolio-$VERSION.apk"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: Cartfolio ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          files: Cartfolio-*.apk
+          body_path: release-notes.md

@@ -1,0 +1,8 @@
+games.tsv is adapted from the libretro database, https://github.com/libretro/libretro-database
+License: Creative Commons Attribution-ShareAlike 4.0 International, https://creativecommons.org/licenses/by-sa/4.0/
+games.tsv is available under the same license.
+
+The database gathers work by No-Intro, Redump, GameTDB, PSX Data Center and others.
+Changes: titles were tidied, downloads, demos and duplicates were left out, facts from several lists
+were combined, and the names of matching pictures in the libretro-thumbnails project were added.
+See tools/build_catalog.py.

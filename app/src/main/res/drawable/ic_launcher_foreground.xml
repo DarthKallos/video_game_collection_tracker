@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- a cartridge and a game case on a shelf -->
+    <path android:fillColor="#D9D2CC" android:pathData="M29,39a4,4 0 0,1 4,-4h20a4,4 0 0,1 4,4v33h-28z" />
+    <path android:fillColor="#94323A" android:pathData="M33,43h20v16h-20z" />
+    <path android:fillColor="#F6E3B4" android:pathData="M36,47h14v3h-14zM36,52h9v3h-9z" />
+    <path android:fillColor="#A89F98" android:pathData="M34,64h18v8h-18z" />
+    <path android:fillColor="#F6E3B4" android:pathData="M62,31h15a2,2 0 0,1 2,2v39h-19v-39a2,2 0 0,1 2,-2z" />
+    <path android:fillColor="#3F2A22" android:pathData="M60,36h19v4h-19z" />
+    <path android:fillColor="#F1E6DD" android:pathData="M25,72h58v3h-58z" />
+    <path android:fillColor="#C99C78" android:pathData="M25,75h58v3h-58z" />
+</vector>
