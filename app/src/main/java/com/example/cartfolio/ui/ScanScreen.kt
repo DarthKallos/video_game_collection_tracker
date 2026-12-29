@@ -489,7 +489,8 @@ private fun CandidateCard(
         colors = if (ticked) CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors(),
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PictureOrPlaceholder(c.images.firstOrNull(), c.name, c.platform, Modifier.size(width = 72.dp, height = 84.dp), compact = true)
+            PictureOrPlaceholder(c.images.firstOrNull(), c.name, c.platform, Modifier.size(width = 72.dp, height = 84.dp), compact = true,
+                header = WhiteHeader.of(c.platform, c.type))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(c.name, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)

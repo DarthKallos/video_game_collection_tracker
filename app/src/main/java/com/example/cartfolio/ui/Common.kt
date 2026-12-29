@@ -69,7 +69,8 @@ fun GamePicture(
     compact: Boolean = false,
     alignment: Alignment = Alignment.Center,
 ) {
-    PictureOrPlaceholder(game.pictureModel(), game.name, game.platformOrType(), modifier, compact, alignment)
+    PictureOrPlaceholder(game.pictureModel(), game.name, game.platformOrType(), modifier, compact, alignment,
+        WhiteHeader.of(game.platform, game.type))
 }
 
 @Composable
@@ -80,8 +81,9 @@ fun PictureOrPlaceholder(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     alignment: Alignment = Alignment.Center,
+    header: WhiteHeader = WhiteHeader.of(platform, null),
 ) {
-    val model = rememberPictureModel(source)
+    val model = rememberPictureModel(source, header)
     Box(modifier) {
         if (model == null) {
             PlaceholderPicture(name, platform, compact)

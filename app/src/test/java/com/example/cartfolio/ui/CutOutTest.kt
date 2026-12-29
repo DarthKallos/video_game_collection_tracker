@@ -29,4 +29,46 @@ class CutOutTest {
     @Test fun ordinaryPhotosAreLeftAlone() = assertNull(CutOut.apply(IntArray(1600) { 0xFF336699.toInt() }, 40, 40))
 
     @Test fun allWhiteIsLeftAlone() = assertNull(CutOut.apply(IntArray(1600) { white }, 40, 40))
+
+    /** A PS5 case on white: a white banner with dark logos in the middle of it, then the artwork. */
+    private fun ps5(logos: Boolean = true, lean: Int = 0) = IntArray(200 * 200) { i ->
+        val y = i / 200
+        val x = i % 200 - if (lean > 0) y / lean else 0
+        when {
+            y in 38..174 && x in 40..159 -> red
+            logos && y in 27..32 && (x in 45..52 || x in 85..115) -> 0xFF101010.toInt()
+            else -> white
+        }
+    }
+
+    private fun bounds(b: CutOut.Box?) = b?.let { listOf(it.left, it.top, it.width, it.height) }
+
+    @Test fun keepsTheWhiteBannerOfPs5Cases() {
+        for (header in listOf(WhiteHeader.YES, WhiteHeader.MAYBE)) {
+            val px = ps5()
+            assertEquals(listOf(40, 22, 120, 153), bounds(CutOut.apply(px, 200, 200, header)))
+            assertEquals(white, px[22 * 200 + 40]) // the banner stays solid to its corner
+            assertEquals(white, px[37 * 200 + 159])
+        }
+    }
+
+    @Test fun findsTheBannerWithoutItsLogos() =
+        assertEquals(listOf(40, 25, 120, 150), bounds(CutOut.apply(ps5(logos = false), 200, 200, WhiteHeader.YES)))
+
+    @Test fun leavesPs5PicturesAloneWhenTheBannerCannotBePlaced() {
+        val px = ps5(lean = 6)
+        assertNull(CutOut.apply(px, 200, 200, WhiteHeader.YES))
+        assertEquals(ps5(lean = 6).toList(), px.toList())
+    }
+
+    @Test fun otherPlatformsAreTrimmedAsBefore() =
+        assertEquals(listOf(40, 27, 120, 148), bounds(CutOut.apply(ps5(), 200, 200, WhiteHeader.NO)))
+
+    @Test fun onlyPs5GamesMustHaveAWhiteBanner() {
+        assertEquals(WhiteHeader.YES, WhiteHeader.of("PlayStation 5", "Game"))
+        assertEquals(WhiteHeader.YES, WhiteHeader.of("ps5", null))
+        assertEquals(WhiteHeader.MAYBE, WhiteHeader.of(null, null))
+        assertEquals(WhiteHeader.NO, WhiteHeader.of("PlayStation 4", "Game"))
+        assertEquals(WhiteHeader.NO, WhiteHeader.of("PlayStation 5", "Controller"))
+    }
 }
