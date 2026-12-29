@@ -78,6 +78,7 @@ fun PicturePickerSheet(
     onNewPhoto: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val header = WhiteHeader.of(game.platform, game.type)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -154,7 +155,7 @@ fun PicturePickerSheet(
             }
             if (photoPath != null && File(photoPath).exists()) {
                 item {
-                    PictureTile(File(photoPath), selected = usingPhoto, label = "Your photo", onError = {}) {
+                    PictureTile(File(photoPath), header, selected = usingPhoto, label = "Your photo", onError = {}) {
                         onPickPhoto()
                         onDismiss()
                     }
@@ -163,6 +164,7 @@ fun PicturePickerSheet(
             items(online, key = { it }) { url ->
                 PictureTile(
                     model = url,
+                    header = header,
                     selected = !usingPhoto && url == game.imageUrl,
                     label = null,
                     onError = { if (url !in failed) failed += url },
@@ -224,6 +226,7 @@ private fun ActionTile(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun PictureTile(
     model: Any,
+    header: WhiteHeader,
     selected: Boolean,
     label: String?,
     onError: () -> Unit,
@@ -243,7 +246,7 @@ private fun PictureTile(
             .clickable(onClick = onClick)
     ) {
         SubcomposeAsyncImage(
-            model = rememberPictureModel(model) ?: model,
+            model = rememberPictureModel(model, header) ?: model,
             contentDescription = label ?: "Picture option",
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
