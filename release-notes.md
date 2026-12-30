@@ -1,1 +1,1 @@
-Removing white backgrounds no longer cuts the white header off PlayStation 5 games.
+White backgrounds are now removed from PlayStation 5 pictures that show the whole blue case.

@@ -51,7 +51,7 @@ fun rememberPictureModel(model: Any?, header: WhiteHeader): Any? {
  * Ordinary photos have no white edge, so they come through unchanged.
  */
 class CutOutBackground(private val header: WhiteHeader) : Transformation {
-    override val cacheKey: String = "cut-out-v2-$header"
+    override val cacheKey: String = "cut-out-v3-$header"
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
         val w = input.width
@@ -68,7 +68,11 @@ class CutOutBackground(private val header: WhiteHeader) : Transformation {
 /** The pixel work behind [CutOutBackground], on plain ARGB arrays. */
 object CutOut {
 
-    class Box(val left: Int, val top: Int, val width: Int, val height: Int)
+    /** [corner] is how far in from its corners a case may be rounded. */
+    class Box(val left: Int, val top: Int, val width: Int, val height: Int, val corner: Int = 0) {
+        fun isCorner(x: Int, y: Int, reach: Int = corner) =
+            minOf(x - left, left + width - 1 - x) + minOf(y - top, top + height - 1 - y) < reach
+    }
 
     private const val WHITE = 240        // every channel above this counts as background
     private const val SOFT = 215         // edge pixels above this are faded to avoid a white outline
@@ -80,31 +84,14 @@ object CutOut {
 
     /**
      * Clears the background in [px] and returns the area to keep, or null to leave the picture alone.
-     * A white banner across the top of a case looks like background, so it is put back. If a case that
-     * must have one ([WhiteHeader.YES]) isn't seen straight on, the picture is left alone instead.
+     *
+     * The white banner across the top of a PS5 case looks like background too. So when a [header] is
+     * possible, the outline of the case is found first and nothing inside it is cleared. If a case that
+     * must have a banner isn't seen straight on, only the margins are cropped.
      */
     fun apply(px: IntArray, w: Int, h: Int, header: WhiteHeader = WhiteHeader.NO): Box? {
-        val border = ArrayList<Int>(2 * (w + h))
-        for (x in 0 until w) { border += x; border += (h - 1) * w + x }
-        for (y in 1 until h - 1) { border += y * w; border += y * w + w - 1 }
-        if (border.count { isBackground(px[it]) } < border.size * EDGE_SHARE) return null
-
-        // Spread inward from the edges through connected background
-        val cleared = BooleanArray(px.size)
-        val stack = IntArray(px.size)
-        var n = 0
-        fun visit(i: Int) {
-            if (!cleared[i] && isBackground(px[i])) { cleared[i] = true; stack[n++] = i }
-        }
-        border.forEach(::visit)
-        while (n > 0) {
-            val i = stack[--n]
-            val x = i % w
-            if (x > 0) visit(i - 1)
-            if (x < w - 1) visit(i + 1)
-            if (i >= w) visit(i - w)
-            if (i < px.size - w) visit(i + w)
-        }
+        if (!hasWhiteEdges(px, w, h, header)) return null
+        val cleared = findBackground(px, w, h)
 
         var left = w; var right = -1; var top = h; var bottom = -1
         for (y in 0 until h) for (x in 0 until w) {
@@ -117,26 +104,30 @@ object CutOut {
         // Nearly everything was white: more likely a pale picture than a background
         if (right - left < w / 10 || bottom - top < h / 10) return null
 
-        var bannerEnd = -1 // rows above this one, from top, belong to the banner
+        var case: Box? = null
         if (header != WhiteHeader.NO) {
-            val art = artTop(cleared, w, left, right, top, bottom)
-            val start = art?.let { bannerTop(px, cleared, w, left, right, top, bottom, it, header) }
-            if (start != null) {
-                top = start
-                bannerEnd = art
-            } else if (header == WhiteHeader.YES && !hasOwnBanner(cleared, w, left, right, top, bottom)) {
-                return null
+            case = CaseFinder(px, cleared, w, h).find(header)
+            if (case != null) {
+                left = case.left; right = case.left + case.width - 1
+                top = case.top; bottom = case.top + case.height - 1
+                keepInside(cleared, w, case)
+            } else if (header == WhiteHeader.YES) {
+                val margin = (right - left) / 30
+                left = maxOf(0, left - margin); right = minOf(w - 1, right + margin)
+                top = maxOf(0, top - margin); bottom = minOf(h - 1, bottom + margin)
+                return Box(left, top, right - left + 1, bottom - top + 1)
             }
         }
 
         for (y in top..bottom) for (x in left..right) {
             val i = y * w + x
-            if (y < bannerEnd) continue
             if (cleared[i]) { px[i] = 0; continue }
             val light = lightest(px[i])
             val touchesClear = (x > 0 && cleared[i - 1]) || (x < w - 1 && cleared[i + 1]) ||
                 (y > 0 && cleared[i - w]) || (y < h - 1 && cleared[i + w])
-            if (touchesClear && light > SOFT) {
+            // A white banner runs right up to the side of its case, so only the corners are softened there
+            val soften = case == null || case.isCorner(x, y, case.corner * 2)
+            if (touchesClear && light > SOFT && soften) {
                 val alpha = (px[i] ushr 24) * (255 - light) / (255 - SOFT)
                 px[i] = (alpha.coerceIn(0, 255) shl 24) or (px[i] and 0xFFFFFF)
             }
@@ -144,47 +135,102 @@ object CutOut {
         return Box(left, top, right - left + 1, bottom - top + 1)
     }
 
-    private fun kept(cleared: BooleanArray, w: Int, left: Int, right: Int, y: Int) =
-        (left..right).count { !cleared[y * w + it] }
-
-    /** The first row of the artwork, when what's left below it is one upright, straight-sided block. */
-    private fun artTop(cleared: BooleanArray, w: Int, left: Int, right: Int, top: Int, bottom: Int): Int? {
-        val width = right - left + 1
-        val solid = (top..bottom).filter { kept(cleared, w, left, right, it) >= width * SOLID }
-        val first = solid.firstOrNull() ?: return null
-        return first.takeIf { solid.size >= (bottom - first + 1) * SOLID }
+    private fun hasWhiteEdges(px: IntArray, w: Int, h: Int, header: WhiteHeader): Boolean {
+        val topAndBottom = (0 until w).count { isBackground(px[it]) } + (0 until w).count { isBackground(px[(h - 1) * w + it]) }
+        val leftSide = (0 until h).count { isBackground(px[it * w]) }
+        val rightSide = (0 until h).count { isBackground(px[it * w + w - 1]) }
+        if (topAndBottom + leftSide + rightSide >= 2 * (w + h) * EDGE_SHARE) return true
+        // A case as tall as its picture, with white only beside it
+        return header == WhiteHeader.YES && minOf(leftSide, rightSide) >= h * 0.95
     }
 
-    /** Where the banner above [art] starts, or null if there's no sign of one. */
-    private fun bannerTop(
-        px: IntArray, cleared: BooleanArray, w: Int, left: Int, right: Int, top: Int, bottom: Int, art: Int,
-        header: WhiteHeader,
-    ): Int? {
-        val width = right - left + 1
-        if ((bottom - art + 1).toFloat() / width !in ART_SHAPE) return null
-        // The logos sit in the middle of the banner, so the space below them is repeated above
-        // Only dark pixels count: compressed pictures have pale specks around the artwork
-        val logos = (top until art).filter { y ->
-            (left..right).any { !cleared[y * w + it] && lightest(px[y * w + it]) < LOGO }
+    /** Spreads inward from the edges through connected background. */
+    private fun findBackground(px: IntArray, w: Int, h: Int): BooleanArray {
+        val cleared = BooleanArray(px.size)
+        val stack = IntArray(px.size)
+        var n = 0
+        fun visit(i: Int) {
+            if (!cleared[i] && isBackground(px[i])) { cleared[i] = true; stack[n++] = i }
         }
-        if (logos.isNotEmpty()) {
-            val height = (art - logos.first()) + (art - 1 - logos.last())
-            if (height.toFloat() / width in BANNER_SHAPE) return maxOf(0, art - height)
+        for (x in 0 until w) { visit(x); visit((h - 1) * w + x) }
+        for (y in 0 until h) { visit(y * w); visit(y * w + w - 1) }
+        while (n > 0) {
+            val i = stack[--n]
+            val x = i % w
+            if (x > 0) visit(i - 1)
+            if (x < w - 1) visit(i + 1)
+            if (i >= w) visit(i - w)
+            if (i < px.size - w) visit(i + w)
         }
-        if (header != WhiteHeader.YES) return null
-        // The logos were too faint to find: use the usual shape of the case
-        return maxOf(0, bottom + 1 - (width * CASE_SHAPE).toInt()).takeIf { it < art && it <= top }
+        return cleared
     }
 
-    /** True when the banner was not mistaken for background: a full-height block is left. */
-    private fun hasOwnBanner(cleared: BooleanArray, w: Int, left: Int, right: Int, top: Int, bottom: Int): Boolean {
-        val art = artTop(cleared, w, left, right, top, bottom) ?: return false
-        return art - top <= (bottom - top) / 50 && (bottom - art + 1).toFloat() / (right - left + 1) > ART_SHAPE.endInclusive
+    /** Puts back everything in [case] except its rounded corners. */
+    private fun keepInside(cleared: BooleanArray, w: Int, case: Box) {
+        for (y in case.top until case.top + case.height) for (x in case.left until case.left + case.width) {
+            if (!case.isCorner(x, y)) cleared[y * w + x] = false
+        }
     }
 
-    private const val SOLID = 0.95f
+    /** Finds the front of an upright game case in a picture whose background is already known. */
+    private class CaseFinder(val px: IntArray, val cleared: BooleanArray, val w: Int, val h: Int) {
+
+        // Shadows and the pale specks of compressed pictures aren't part of the case
+        private fun solid(x: Int, y: Int) = (y * w + x).let { !cleared[it] && lightest(px[it]) < 225 }
+
+        fun find(header: WhiteHeader): Box? {
+            val rows = IntArray(h)
+            val columns = IntArray(w)
+            for (y in 0 until h) for (x in 0 until w) if (solid(x, y)) { rows[y]++; columns[x]++ }
+            val left = columns.indexOfFirst { it >= columns.max() * 0.6 }
+            val right = columns.indexOfLast { it >= columns.max() * 0.6 }
+            val top = rows.indexOfFirst { it >= rows.max() * 0.6 }
+            val bottom = rows.indexOfLast { it >= rows.max() * 0.6 }
+            val width = right - left + 1
+            if (width < w / 10 || !isUpright(left, right, top, bottom)) return null
+
+            val shape = (bottom - top + 1).toFloat() / width
+            val start = when (shape) {
+                in CASE_SHAPES -> top // the rim or a line above the banner was found
+                in ART_SHAPES -> bannerTop(left, right, top, bottom, header) ?: return null
+                else -> return null
+            }
+            // Only plastic cases are rounded; a cover without its rim has square corners
+            return Box(left, start, width, bottom - start + 1, corner = if (start == top) width / 50 else 0)
+        }
+
+        /** True when the sides and the bottom are straight and level. The banner may be open at the sides. */
+        private fun isUpright(left: Int, right: Int, top: Int, bottom: Int): Boolean {
+            val slack = maxOf(2, (right - left) / 50)
+            val body = top + (bottom - top) / 5..bottom
+            val sides = body.count { y ->
+                (left..left + slack).any { solid(it, y) } && (right - slack..right).any { solid(it, y) }
+            }
+            val base = (left..right).count { x -> (bottom - slack..bottom).any { solid(x, it) } }
+            return sides >= body.count() * STRAIGHT && base >= (right - left + 1) * STRAIGHT
+        }
+
+        /** Where the banner above [art] starts, or null if there's no sign of one. */
+        private fun bannerTop(left: Int, right: Int, art: Int, bottom: Int, header: WhiteHeader): Int? {
+            val width = right - left + 1
+            // The logos sit in the middle of the banner, so the space below them is repeated above
+            val logos = (maxOf(0, art - width / 4) until art).filter { y ->
+                (left..right).any { !cleared[y * w + it] && lightest(px[y * w + it]) < LOGO }
+            }
+            if (logos.isNotEmpty()) {
+                val height = (art - logos.first()) + (art - 1 - logos.last())
+                if (height.toFloat() / width in BANNER_SHAPES) return maxOf(0, art - height)
+            }
+            if (header != WhiteHeader.YES) return null
+            // The logos were too faint to find: use the usual shape of the case
+            return maxOf(0, bottom + 1 - (width * CASE_SHAPE).toInt()).takeIf { it < art }
+        }
+    }
+
+    private const val STRAIGHT = 0.85
     private const val LOGO = 150
     private const val CASE_SHAPE = 1.25f            // height of a PS5 case front for a width of 1
-    private val ART_SHAPE = 0.95f..1.2f             // the same without its banner
-    private val BANNER_SHAPE = 0.05f..0.22f
+    private val CASE_SHAPES = 1.2f..1.42f
+    private val ART_SHAPES = 0.95f..1.2f            // the same without its banner
+    private val BANNER_SHAPES = 0.05f..0.22f
 }

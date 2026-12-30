@@ -55,10 +55,30 @@ class CutOutTest {
     @Test fun findsTheBannerWithoutItsLogos() =
         assertEquals(listOf(40, 25, 120, 150), bounds(CutOut.apply(ps5(logos = false), 200, 200, WhiteHeader.YES)))
 
-    @Test fun leavesPs5PicturesAloneWhenTheBannerCannotBePlaced() {
+    @Test fun onlyCropsTheMarginsWhenTheBannerCannotBePlaced() {
         val px = ps5(lean = 6)
-        assertNull(CutOut.apply(px, 200, 200, WhiteHeader.YES))
+        val box = CutOut.apply(px, 200, 200, WhiteHeader.YES)!!
         assertEquals(ps5(lean = 6).toList(), px.toList())
+        assertEquals(true, box.top in 15..26 && box.left in 36..46 && box.width < 170)
+    }
+
+    /** The blue rim of the case closes the banner at the top and right, but not at the left. */
+    private fun ps5WithRim(top: Int) = IntArray(200 * 200) { i ->
+        val x = i % 200
+        val y = i / 200 - top
+        when {
+            y in 0..3 && x in 40..159 || y in 0..150 && x in 156..159 -> 0xFF1050E0.toInt()
+            y in 17..150 && x in 40..159 -> red
+            y in 8..13 && x in 50..90 -> 0xFF101010.toInt()
+            y in 151..153 && x in 60..165 -> 0xFFE8E8E8.toInt() // a shadow
+            else -> white
+        }
+    }
+
+    @Test fun trimsCasesWhoseRimLeavesTheBannerOpen() {
+        val px = ps5WithRim(20)
+        assertEquals(listOf(40, 20, 120, 151), bounds(CutOut.apply(px, 200, 200, WhiteHeader.YES)))
+        assertEquals(white, px[30 * 200 + 40])
     }
 
     @Test fun otherPlatformsAreTrimmedAsBefore() =
